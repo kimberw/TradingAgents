@@ -3,8 +3,54 @@ from datetime import datetime
 from dateutil.relativedelta import relativedelta
 import yfinance as yf
 import os
+import time
+import logging
+from functools import wraps
 from .stockstats_utils import StockstatsUtils
 
+# Configure logging
+logger = logging.getLogger(__name__)
+
+# Rate limiting configuration
+RATE_LIMIT_DELAY = 2  # seconds between requests
+MAX_RETRIES = 3
+RETRY_DELAY = 5  # seconds to wait after rate limit error
+
+
+def retry_on_rate_limit(func):
+    """Decorator to retry functions on rate limit errors."""
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        last_exception = None
+        for attempt in range(MAX_RETRIES):
+            try:
+                result = func(*args, **kwargs)
+                # Add delay after successful request to avoid rate limiting
+                time.sleep(RATE_LIMIT_DELAY)
+                return result
+            except Exception as e:
+                error_str = str(e).lower()
+                if 'rate limit' in error_str or 'too many requests' in error_str or '429' in error_str:
+                    last_exception = e
+                    if attempt < MAX_RETRIES - 1:
+                        wait_time = RETRY_DELAY * (attempt + 1)  # Exponential backoff
+                        logger.warning(
+                            f"Rate limit hit for {func.__name__}, "
+                            f"waiting {wait_time}s before retry {attempt + 2}/{MAX_RETRIES}"
+                        )
+                        time.sleep(wait_time)
+                        continue
+                # Re-raise non-rate-limit errors immediately
+                raise
+
+        # All retries exhausted
+        logger.error(f"All {MAX_RETRIES} retries exhausted for {func.__name__}")
+        raise last_exception
+
+    return wrapper
+
+
+@retry_on_rate_limit
 def get_YFin_data_online(
     symbol: Annotated[str, "ticker symbol of the company"],
     start_date: Annotated[str, "Start date in yyyy-mm-dd format"],
@@ -13,6 +59,8 @@ def get_YFin_data_online(
 
     datetime.strptime(start_date, "%Y-%m-%d")
     datetime.strptime(end_date, "%Y-%m-%d")
+
+    logger.info(f"Fetching stock data for {symbol} from {start_date} to {end_date}")
 
     # Create ticker object
     ticker = yf.Ticker(symbol.upper())
@@ -46,6 +94,7 @@ def get_YFin_data_online(
 
     return header + csv_string
 
+@retry_on_rate_limit
 def get_stock_stats_indicators_window(
     symbol: Annotated[str, "ticker symbol of the company"],
     indicator: Annotated[str, "technical indicator to get the analysis and report of"],
@@ -235,16 +284,32 @@ def _get_stock_stats_bulk(
             data = pd.read_csv(data_file)
             data["Date"] = pd.to_datetime(data["Date"])
         else:
-            data = yf.download(
-                symbol,
-                start=start_date_str,
-                end=end_date_str,
-                multi_level_index=False,
-                progress=False,
-                auto_adjust=True,
-            )
+            # Retry logic for download
+            for attempt in range(MAX_RETRIES):
+                try:
+                    logger.info(f"Downloading data for {symbol} (attempt {attempt + 1}/{MAX_RETRIES})")
+                    data = yf.download(
+                        symbol,
+                        start=start_date_str,
+                        end=end_date_str,
+                        multi_level_index=False,
+                        progress=False,
+                        auto_adjust=True,
+                    )
+                    break
+                except Exception as e:
+                    error_str = str(e).lower()
+                    if 'rate limit' in error_str or 'too many requests' in error_str:
+                        if attempt < MAX_RETRIES - 1:
+                            wait_time = RETRY_DELAY * (attempt + 1)
+                            logger.warning(f"Rate limit hit, waiting {wait_time}s before retry")
+                            time.sleep(wait_time)
+                            continue
+                    raise
+
             data = data.reset_index()
             data.to_csv(data_file, index=False)
+            logger.info(f"Data cached to {data_file}")
         
         df = wrap(data)
         df["Date"] = df["Date"].dt.strftime("%Y-%m-%d")
@@ -293,11 +358,13 @@ def get_stockstats_indicator(
     return str(indicator_value)
 
 
+@retry_on_rate_limit
 def get_fundamentals(
     ticker: Annotated[str, "ticker symbol of the company"],
     curr_date: Annotated[str, "current date (not used for yfinance)"] = None
 ):
     """Get company fundamentals overview from yfinance."""
+    logger.info(f"Fetching fundamentals for {ticker}")
     try:
         ticker_obj = yf.Ticker(ticker.upper())
         info = ticker_obj.info
@@ -350,12 +417,14 @@ def get_fundamentals(
         return f"Error retrieving fundamentals for {ticker}: {str(e)}"
 
 
+@retry_on_rate_limit
 def get_balance_sheet(
     ticker: Annotated[str, "ticker symbol of the company"],
     freq: Annotated[str, "frequency of data: 'annual' or 'quarterly'"] = "quarterly",
     curr_date: Annotated[str, "current date (not used for yfinance)"] = None
 ):
     """Get balance sheet data from yfinance."""
+    logger.info(f"Fetching balance sheet for {ticker} ({freq})")
     try:
         ticker_obj = yf.Ticker(ticker.upper())
         
@@ -380,12 +449,14 @@ def get_balance_sheet(
         return f"Error retrieving balance sheet for {ticker}: {str(e)}"
 
 
+@retry_on_rate_limit
 def get_cashflow(
     ticker: Annotated[str, "ticker symbol of the company"],
     freq: Annotated[str, "frequency of data: 'annual' or 'quarterly'"] = "quarterly",
     curr_date: Annotated[str, "current date (not used for yfinance)"] = None
 ):
     """Get cash flow data from yfinance."""
+    logger.info(f"Fetching cash flow for {ticker} ({freq})")
     try:
         ticker_obj = yf.Ticker(ticker.upper())
         
@@ -410,12 +481,14 @@ def get_cashflow(
         return f"Error retrieving cash flow for {ticker}: {str(e)}"
 
 
+@retry_on_rate_limit
 def get_income_statement(
     ticker: Annotated[str, "ticker symbol of the company"],
     freq: Annotated[str, "frequency of data: 'annual' or 'quarterly'"] = "quarterly",
     curr_date: Annotated[str, "current date (not used for yfinance)"] = None
 ):
     """Get income statement data from yfinance."""
+    logger.info(f"Fetching income statement for {ticker} ({freq})")
     try:
         ticker_obj = yf.Ticker(ticker.upper())
         
@@ -440,10 +513,12 @@ def get_income_statement(
         return f"Error retrieving income statement for {ticker}: {str(e)}"
 
 
+@retry_on_rate_limit
 def get_insider_transactions(
     ticker: Annotated[str, "ticker symbol of the company"]
 ):
     """Get insider transactions data from yfinance."""
+    logger.info(f"Fetching insider transactions for {ticker}")
     try:
         ticker_obj = yf.Ticker(ticker.upper())
         data = ticker_obj.insider_transactions

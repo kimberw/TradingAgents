@@ -536,44 +536,27 @@ def get_user_selections():
     )
     selected_research_depth = select_research_depth()
 
-    # Step 5: OpenAI backend
+    # Step 5: Claude Configuration (hardcoded)
     console.print(
-        create_question_box(
-            "Step 5: OpenAI backend", "Select which service to talk to"
+        Panel(
+            "[bold]Step 5: Claude Configuration[/bold]\n"
+            "[dim]Using Claude models with local proxy[/dim]\n\n"
+            "[green]Provider:[/green] Anthropic\n"
+            "[green]Deep Thinking Model:[/green] claude-sonnet-4-5\n"
+            "[green]Quick Thinking Model:[/green] claude-haiku-4-5\n"
+            "[green]Proxy URL:[/green] http://127.0.0.1:15721",
+            border_style="green",
+            padding=(1, 2),
         )
     )
-    selected_llm_provider, backend_url = select_llm_provider()
-    
-    # Step 6: Thinking agents
-    console.print(
-        create_question_box(
-            "Step 6: Thinking Agents", "Select your thinking agents for analysis"
-        )
-    )
-    selected_shallow_thinker = select_shallow_thinking_agent(selected_llm_provider)
-    selected_deep_thinker = select_deep_thinking_agent(selected_llm_provider)
 
-    # Step 7: Provider-specific thinking configuration
+    # Hardcoded Claude configuration
+    selected_llm_provider = "anthropic"
+    backend_url = "http://127.0.0.1:15721"
+    selected_shallow_thinker = "claude-haiku-4-5"
+    selected_deep_thinker = "claude-sonnet-4-5"
     thinking_level = None
     reasoning_effort = None
-
-    provider_lower = selected_llm_provider.lower()
-    if provider_lower == "google":
-        console.print(
-            create_question_box(
-                "Step 7: Thinking Mode",
-                "Configure Gemini thinking mode"
-            )
-        )
-        thinking_level = ask_gemini_thinking_config()
-    elif provider_lower == "openai":
-        console.print(
-            create_question_box(
-                "Step 7: Reasoning Effort",
-                "Configure OpenAI reasoning effort level"
-            )
-        )
-        reasoning_effort = ask_openai_reasoning_effort()
 
     return {
         "ticker": selected_ticker,

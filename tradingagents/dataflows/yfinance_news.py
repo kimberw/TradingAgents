@@ -1,8 +1,52 @@
 """yfinance-based news data fetching functions."""
 
 import yfinance as yf
+import time
+import logging
 from datetime import datetime
 from dateutil.relativedelta import relativedelta
+from functools import wraps
+
+# Configure logging
+logger = logging.getLogger(__name__)
+
+# Rate limiting configuration
+RATE_LIMIT_DELAY = 2  # seconds between requests
+MAX_RETRIES = 3
+RETRY_DELAY = 5  # seconds to wait after rate limit error
+
+
+def retry_on_rate_limit(func):
+    """Decorator to retry functions on rate limit errors."""
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        last_exception = None
+        for attempt in range(MAX_RETRIES):
+            try:
+                result = func(*args, **kwargs)
+                # Add delay after successful request to avoid rate limiting
+                time.sleep(RATE_LIMIT_DELAY)
+                return result
+            except Exception as e:
+                error_str = str(e).lower()
+                if 'rate limit' in error_str or 'too many requests' in error_str or '429' in error_str:
+                    last_exception = e
+                    if attempt < MAX_RETRIES - 1:
+                        wait_time = RETRY_DELAY * (attempt + 1)  # Exponential backoff
+                        logger.warning(
+                            f"Rate limit hit for {func.__name__}, "
+                            f"waiting {wait_time}s before retry {attempt + 2}/{MAX_RETRIES}"
+                        )
+                        time.sleep(wait_time)
+                        continue
+                # Re-raise non-rate-limit errors immediately
+                raise
+
+        # All retries exhausted
+        logger.error(f"All {MAX_RETRIES} retries exhausted for {func.__name__}")
+        raise last_exception
+
+    return wrapper
 
 
 def _extract_article_data(article: dict) -> dict:
@@ -46,6 +90,7 @@ def _extract_article_data(article: dict) -> dict:
         }
 
 
+@retry_on_rate_limit
 def get_news_yfinance(
     ticker: str,
     start_date: str,
@@ -62,6 +107,7 @@ def get_news_yfinance(
     Returns:
         Formatted string containing news articles
     """
+    logger.info(f"Fetching news for {ticker}")
     try:
         stock = yf.Ticker(ticker)
         news = stock.get_news(count=20)
@@ -102,6 +148,7 @@ def get_news_yfinance(
         return f"Error fetching news for {ticker}: {str(e)}"
 
 
+@retry_on_rate_limit
 def get_global_news_yfinance(
     curr_date: str,
     look_back_days: int = 7,
@@ -118,6 +165,7 @@ def get_global_news_yfinance(
     Returns:
         Formatted string containing global news articles
     """
+    logger.info(f"Fetching global news for {curr_date}")
     # Search queries for macro/global news
     search_queries = [
         "stock market economy",
